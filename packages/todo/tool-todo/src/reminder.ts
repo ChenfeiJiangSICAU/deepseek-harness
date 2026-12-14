@@ -1,11 +1,13 @@
 /**
- * Advisory reminders for unfinished session todo lists that remain unchanged across model steps.
- * Activated by `dsh-tool-todo` when `config.reminder.enabled` is true.
+ * Reminders for unfinished session todo lists that remain unchanged across model steps.
+ * Activated by `dsh-tool-todo` when `config.reminder.enabled` is true. An expired step
+ * interval injects a reminder before the next model step; a turn about to stop after non-Todo
+ * work since its last write steers one reminder before the turn closes.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 import { z as zod } from 'zod'
-import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
+import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type { TodoItem } from './types.ts'
@@ -55,6 +57,7 @@ export const todoItemSchema = zod.object({
 const todoReminderStateSchema = zod.object({
   unfinishedTodos: zod.array(todoItemSchema).nullable(),
   assistantMessagesSinceAnchor: zod.number(),
+  workSinceAnchor: zod.boolean(),
 })
 
 /** Resolved reminder configuration consumed when reminders are enabled. */
@@ -100,7 +103,8 @@ function renderReminder(todos: readonly TodoItem[], maxChars: number): string {
 }
 
 /**
- * Register the host-only `todoReminder` projection unit and pre-step reminder injection.
+ * Register the host-only `todoReminder` projection unit, periodic pre-step reminders,
+ * and the turn-stopping reconciliation reminder.
  * @param ctx - plugin context carrying the tool registry, session projections, and agent events.
  * @param config - resolved interval and character-limit settings.
  * @returns when the projection registration is ready.
@@ -113,11 +117,12 @@ export async function installTodoReminder(
 
   const projectionReady = ctx.sessionProjections.register({
     key: 'todoReminder',
-    stateVersion: 1,
+    stateVersion: 2,
     stateSchema: todoReminderStateSchema,
     init: () => ({
       unfinishedTodos: null,
       assistantMessagesSinceAnchor: 0,
+      workSinceAnchor: false,
     }),
     apply: (state, event) => {
       if (event.type === 'todo/write') {
@@ -126,6 +131,7 @@ export async function installTodoReminder(
         return {
           unfinishedTodos,
           assistantMessagesSinceAnchor: 0,
+          workSinceAnchor: false,
         }
       }
       if (event.type === 'user/message' && event.data.source.kind === REMINDER_SOURCE_NAME) {
@@ -133,11 +139,22 @@ export async function installTodoReminder(
           ? state
           : { ...state, assistantMessagesSinceAnchor: 0 }
       }
+      if (event.type === 'turn/start' && state.workSinceAnchor) {
+        return { ...state, workSinceAnchor: false }
+      }
       if (event.type === 'assistant/message' && state.unfinishedTodos !== null) {
         return {
           ...state,
           assistantMessagesSinceAnchor: state.assistantMessagesSinceAnchor + 1,
         }
+      }
+      if (
+        event.type === 'tool/call'
+        && event.data.name !== TODO_WRITE_TOOL_NAME
+        && state.unfinishedTodos !== null
+        && !state.workSinceAnchor
+      ) {
+        return { ...state, workSinceAnchor: true }
       }
       return state
     },
@@ -176,5 +193,22 @@ export async function installTodoReminder(
     }
   }, { prepend: true })
 
-  await projectionReady
+  const projectionHandle = await projectionReady
+  const nudgedTurns = new WeakMap<Agent, number>()
+  ctx.on('agent/turn-stopping', ({ agent, turn, signal }) => {
+    if (signal.aborted || ctx.tools.get(TODO_WRITE_TOOL_NAME, agent) === undefined) return
+    const schedule = projectionHandle.stateOf(agent.session)
+    const todos = schedule.unfinishedTodos
+    if (todos === null || !schedule.workSinceAnchor || nudgedTurns.get(agent) === turn) return
+    const text = renderReminder(todos, maxReminderChars)
+    agent.steer(createUserMessage({
+      content: [{ type: 'text', text }],
+      source: {
+        kind: REMINDER_SOURCE_NAME,
+        form: 'snapshot',
+        sections: [{ name: REMINDER_SOURCE_NAME, text }],
+      },
+    }))
+    nudgedTurns.set(agent, turn)
+  })
 }

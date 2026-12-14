@@ -9,20 +9,20 @@
   en: 06114b7b88112609
   zh: a53c75adeeecf917
 /deepseek-ai-dsh-tool-todo/summary:
-  en: c369b6d092b714c6
-  zh: d5e7e8159ffc635d
+  en: be0969687aa1bdaa
+  zh: 1edc9bd8122f5bed
 /deepseek-ai-dsh-tool-todo/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-tool-todo/use-this-package:
-  en: 08f697fcc04e696f
-  zh: 11494eafd00a8f9b
+  en: 8b6e496d8b83440d
+  zh: 44dcd6064bafde21
 /deepseek-ai-dsh-tool-todo/use-this-package/when-to-choose-it:
   en: c964ee10289fcd21
   zh: 4c1e68220906eb06
 /deepseek-ai-dsh-tool-todo/use-this-package/minimal-configuration:
-  en: 31f8bbfccecfd2ef
-  zh: 59c831f959559c71
+  en: 43d3f8a362c0e39c
+  zh: 898c52c5a819da08
 /deepseek-ai-dsh-tool-todo/use-this-package/what-each-call-does:
   en: 415a6775984f539d
   zh: 04e6f16e7c81b8ba
@@ -30,8 +30,8 @@
   en: 801812cfe868b4e4
   zh: f20f44ca9c49e3e9
 /deepseek-ai-dsh-tool-todo/use-this-package/advisory-reminder-trigger-and-reset-rules:
-  en: 813ce6bc0811f79f
-  zh: 12f122480d16b30a
+  en: 4e6b57154f4d3817
+  zh: f29cf4caf1327e56
 /deepseek-ai-dsh-tool-todo/understand-the-implementation:
   en: 8d94a7381bca3fa9
   zh: f4bd2866fff6fa8d
@@ -39,17 +39,17 @@
   en: ab701932c0bb15ed
   zh: 1c8b8e9246aed661
 /deepseek-ai-dsh-tool-todo/understand-the-implementation/source-map:
-  en: d21712a15cd02bb6
-  zh: 96de513c692eebe3
+  en: b67ea3ef10ac759b
+  zh: ed3f7f39bf358fc9
 /deepseek-ai-dsh-tool-todo/understand-the-implementation/export-shape:
   en: 50432ff90c974616
   zh: 5294765f8fe8c9e3
 /deepseek-ai-dsh-tool-todo/understand-the-implementation/session-projection:
-  en: 9cdab1d4a65d133b
-  zh: 2075ecaf6d9d642c
+  en: fb2230460916b05f
+  zh: 4bf129d60328dc64
 /deepseek-ai-dsh-tool-todo/understand-the-implementation/call-mechanics:
-  en: 198cfe2f8e6d9df8
-  zh: ce839fc23703465d
+  en: 6c39958f43362ef8
+  zh: cca8ade2fd5ffd08
 /deepseek-ai-dsh-tool-todo/further-exploration:
   en: 4e0854b0c89d71a5
   zh: f8e9131c2ca18d17
@@ -84,20 +84,20 @@
   en: 1ec8079e7c6e6729
   zh: 88847d11bbb40273
 /deepseek-ai-dsh-tool-todo/model-experience/stale-list-reminder-snapshot/what-the-model-sees:
-  en: d96245e9c34f8f60
-  zh: a4adb106e77d9df4
+  en: ae8587a0908abcfd
+  zh: d8d8cb221e6f18d7
 /deepseek-ai-dsh-tool-todo/model-experience/stale-list-reminder-snapshot/what-the-model-sees/reminder-template:
   en: 40f35e41e9098d86
   zh: 5287a28eb3f564fd
 /deepseek-ai-dsh-tool-todo/model-experience/stale-list-reminder-snapshot/token-effect:
-  en: 8c192e09828659e9
-  zh: 91a0b3ddc212057c
+  en: 0f5edc1d94718282
+  zh: 8d3fa1ed1377d93b
 /deepseek-ai-dsh-tool-todo/model-experience/stale-list-reminder-snapshot/kv-cache-effect:
   en: f25da9474b46eac0
   zh: d5bad8a5aae35a6e
 /deepseek-ai-dsh-tool-todo/known-limitations-and-deferred-work:
-  en: d553bef76bc0fc38
-  zh: cb95d89571ad8cf5
+  en: b8ef04479dd025d7
+  zh: b6fd2a8bc57bc57f
 /deepseek-ai-dsh-tool-todo/known-limitations-and-deferred-work/dev-note:
   en: b840d295e99be047
   zh: 8e6c7d13d7df6001

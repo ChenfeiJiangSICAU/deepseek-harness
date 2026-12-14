@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-tool-todo` gives the agent a structured task list to plan with: break multi-step work into concrete tasks, mark active work, and check items off as they finish. The list survives across turns and reopened sessions, so the agent and UI always see the latest plan. One flag controls parallel `in_progress` items, and an opt-in `reminder` policy (disabled by default) injects a bounded excerpt of the current list centered on the first unfinished item after unchanged assistant steps. Each update replaces the whole list, and only the owning agent session can change it.
+`dsh-tool-todo` gives the agent a structured task list to plan with: break multi-step work into concrete tasks, mark active work, and check items off as they finish. The list survives across turns and reopened sessions, so the agent and UI always see the latest plan. One flag controls parallel `in_progress` items, and an opt-in `reminder` policy (disabled by default) injects a bounded excerpt of the current list centered on the first unfinished item after unchanged assistant steps and steers one reconciliation reminder before a turn stops after non-Todo tool work. Each update replaces the whole list, and only the owning agent session can change it.
 
 ## Table of Contents
 
@@ -25,7 +25,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-Use this package when you want the agent to maintain a visible task list while it works: plan multi-step work, show what is active, and record completion. Mounting it with the parallelism flag is the only required setup; opt into `reminder.enabled: true` when long-running agents should receive periodic reconciliation nudges.
+Use this package when you want the agent to maintain a visible task list while it works: plan multi-step work, show what is active, and record completion. Mounting it with the parallelism flag is the only required setup; opt into `reminder.enabled: true` when agents should receive periodic reconciliation nudges and a reminder before a stale list survives turn completion.
 
 ### When to choose it
 
@@ -35,7 +35,7 @@ Choose it when one agent session should own the task list and whole-list updates
 
 `allowParallelInProgress` is required with no default: a composition that omits it fails at load, and a non-boolean value is rejected. Set `true` for agents that may run work concurrently (subagents, background commands, workflow fan-out) and `false` for the single-active discipline.
 
-`reminder` is optional and defaults to disabled (`enabled: false`), so compositions such as `dsh-base` keep reminders off until opted in. When `reminder.enabled` is `true`, `intervalSteps` sets how many completed `assistant/message` records must follow the latest Todo write or delivered reminder before injecting a nudge (default `64`), and `maxReminderChars` caps the complete model-visible reminder by JavaScript string length (default `16384`). The Loader rejects non-integer intervals, intervals below one, and character caps too small to preserve the fixed guidance and truncation notice.
+`reminder` is optional and defaults to disabled (`enabled: false`), so custom compositions keep reminders off until opted in. When `reminder.enabled` is `true`, `intervalSteps` sets how many completed `assistant/message` records must follow the latest Todo write or delivered reminder before injecting a nudge (default `64`), and `maxReminderChars` caps the complete model-visible reminder by JavaScript string length (default `16384`). The Loader rejects non-integer intervals, intervals below one, and character caps too small to preserve the fixed guidance and truncation notice. An enabled policy also steers a reminder when a turn is about to stop while the latest list is unfinished and non-Todo tools ran earlier in that turn since its last write.
 
 ```yaml
 - name: '@deepseek-ai/dsh-tool-todo'
@@ -50,7 +50,7 @@ Choose it when one agent session should own the task list and whole-list updates
 | Field | Default | Meaning |
 |---|---|---|
 | `allowParallelInProgress` | required | Whether several todos may be `in_progress` at once; also selects the active-status clause of the model description |
-| `reminder.enabled` | `false` | Whether to inject stale-list update reminders on accepted model steps |
+| `reminder.enabled` | `false` | Whether to inject stale-list reminders on accepted model steps and steer one before a turn stops after non-Todo work |
 | `reminder.intervalSteps` | `64` | Assistant messages between a Todo write or delivered reminder and the next reminder |
 | `reminder.maxReminderChars` | `16384` | Character cap for one complete model-visible reminder |
 
@@ -66,11 +66,13 @@ The task list belongs to the one agent session that created it — subagents and
 
 ### Advisory reminder trigger and reset rules
 
-When `reminder.enabled` is `true`, a reminder becomes due only when the latest `todo/write` contains at least one `pending` or `in_progress` item, at least `reminder.intervalSteps` later `assistant/message` records exist, and the current agent's tool view still exposes `todo_write`. The plugin evaluates those conditions after downstream `agent/pre-step` listeners accept the step; rejection or cancellation adds nothing.
+When `reminder.enabled` is `true`, a periodic reminder becomes due only when the latest `todo/write` contains at least one `pending` or `in_progress` item, at least `reminder.intervalSteps` later `assistant/message` records exist, and the current agent's tool view still exposes `todo_write`. The plugin evaluates those conditions after downstream `agent/pre-step` listeners accept the step; rejection or cancellation adds nothing.
 
-Every `todo/write` resets the count. A replacement containing only `completed` items, or an empty replacement, also disarms reminders until a later unfinished list is written. A delivered reminder resets the count again, so an unchanged list can produce another reminder only after a full interval.
+An enabled policy also covers a turn about to close at `agent/turn-stopping`. If the latest list is unfinished, a non-Todo `tool/call` occurred since the last `todo/write` in this turn, and the agent's tool view still exposes `todo_write`, the plugin steers one reminder into the same turn. A plan written without subsequent tool work, a list rewritten after the work, and a completed or cleared list add no reminder. This turn-stopping reminder runs at most once per turn.
 
-The session log is the scheduling authority. When reminders are enabled, the plugin registers a host-only `todoReminder` unit on `ctx.sessionProjections` that folds `todo/write`, its own `todo-reminder` snapshot messages, and `assistant/message` records without adding a wire view. A reopened Session, a compacted conversation, and a checkpoint-restored Session therefore preserve both the current writer-authored list and reminder cadence without a second authoritative Todo copy or a new session event. The client-facing `todos` projection clears at the next `turn/start`, and reminders deliberately do not read it because an unfinished writer-authored list can still need reconciliation in a later turn.
+Every `todo/write` resets the assistant count and the work flag, and `turn/start` clears the work flag for the new turn. A replacement containing only `completed` items, or an empty replacement, also disarms reminders until a later unfinished list is written. A delivered reminder resets only the assistant count, so an unchanged list can produce another periodic reminder only after a full interval while the turn's work flag still lets a turn about to stop receive its one reconciliation reminder.
+
+The session log is the scheduling authority. When reminders are enabled, the plugin registers a host-only `todoReminder` unit on `ctx.sessionProjections` that folds `todo/write`, its own `todo-reminder` snapshot messages, `assistant/message`, non-Todo `tool/call`, and `turn/start` records without adding a wire view. A reopened Session, a compacted conversation, and a checkpoint-restored Session therefore preserve the writer-authored list, reminder cadence, and pending reconciliation state without a second authoritative Todo copy or a new session event. The client-facing `todos` projection clears at the next `turn/start`, and reminders deliberately do not read it because an unfinished writer-authored list can still need reconciliation in a later turn.
 
 -----
 
@@ -96,7 +98,7 @@ The tool is built on four commitments:
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin entry: `Config` schema, tool registration, `todos` projection unit, `MessageSourceMap` augmentation |
-| [`src/reminder.ts`](src/reminder.ts) | Host-only `todoReminder` projection registration, pre-step reminder trigger, and bounded excerpt rendering |
+| [`src/reminder.ts`](src/reminder.ts) | Host-only `todoReminder` projection registration, pre-step and turn-stopping reminder triggers, and bounded excerpt rendering |
 | [`src/types.ts`](src/types.ts) | The one home of the `todos` projection-key declaration and its payload types |
 | [`src/client.ts`](src/client.ts) | Client-namespace re-export of the types outlet |
 
@@ -106,11 +108,11 @@ The plugin is a function/namespace plugin: it exports `name` / `inject` / `Confi
 
 ### Session projection
 
-When the composition mounts `ctx.sessionProjections` ([`@deepseek-ai/dsh-session-projection`](../../session/session-projection/README.md)), this package registers the `todos` unit on an injected child: the projection is the standing plan — the latest whole `todo/write` list, `null` before the first write, cleared when the next turn starts while `turn/end` keeps the finished checklist visible. The key merges into `SessionProjectionMap` here; carriers serve the value on the history tail page and the `session/projection` push frame. When `reminder.enabled` is `true`, [src/reminder.ts](src/reminder.ts) additionally registers the host-only `todoReminder` unit (without a wire view) to track unfinished Todo items and assistant messages since the last write or reminder.
+When the composition mounts `ctx.sessionProjections` ([`@deepseek-ai/dsh-session-projection`](../../session/session-projection/README.md)), this package registers the `todos` unit on an injected child: the projection is the standing plan — the latest whole `todo/write` list, `null` before the first write, cleared when the next turn starts while `turn/end` keeps the finished checklist visible. The key merges into `SessionProjectionMap` here; carriers serve the value on the history tail page and the `session/projection` push frame. When `reminder.enabled` is `true`, [src/reminder.ts](src/reminder.ts) additionally registers the host-only `todoReminder` unit (without a wire view) to track unfinished Todo items, assistant messages, and non-Todo tool work since the last write or reminder.
 
 ### Call mechanics
 
-Each call validates the submitted list against the schema, rejects incoherent input, and on success appends the full snapshot as a `todo/write` session event and returns the new counts; the current list is always the most recent `todo/write` in the log (last-write-wins on replay). When reminders are enabled and truncation is necessary, `renderReminder` keeps a contiguous excerpt centered on the transition from completed work to the first unfinished item, prioritizing that first unfinished item, its immediately preceding completed item, and subsequent work before using spare characters for older completed items; the reminder source declares `kind: 'todo-reminder'` and `form: 'snapshot'`, mirroring the model-visible text in one named section. See [src/index.ts](src/index.ts) and [src/reminder.ts](src/reminder.ts) for the exact steps.
+Each call validates the submitted list against the schema, rejects incoherent input, and on success appends the full snapshot as a `todo/write` session event and returns the new counts; the current list is always the most recent `todo/write` in the log (last-write-wins on replay). When reminders are enabled and truncation is necessary, `renderReminder` keeps a contiguous excerpt centered on the transition from completed work to the first unfinished item, prioritizing that first unfinished item, its immediately preceding completed item, and subsequent work before using spare characters for older completed items; the reminder source declares `kind: 'todo-reminder'` and `form: 'snapshot'`, mirroring the model-visible text in one named section. Turn-stopping reminders use `agent.steer()` with the same source and text, so the loop admits the reminder as a logged user message in the next step of the same turn. See [src/index.ts](src/index.ts) and [src/reminder.ts](src/reminder.ts) for the exact steps.
 
 </details>
 
@@ -163,7 +165,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 #### What the model sees
 
-Only when `reminder.enabled` is `true` and the interval expires, the next accepted request receives one retained user-role message. `<items>` contains complete lines from the latest Todo list, one originally numbered `[status]` line per item with JSON-quoted content. If the full message exceeds `reminder.maxReminderChars`, the excerpt centers on the last completed and first unfinished items and includes the exact marker `[todo items outside this excerpt omitted; rebuild or clear the list instead of guessing their contents]`.
+Only when `reminder.enabled` is `true`, an overdue periodic check or a turn-stopping check after non-Todo tool work causes the next accepted request to receive one retained user-role message. `<items>` contains complete lines from the latest Todo list, one originally numbered `[status]` line per item with JSON-quoted content. If the full message exceeds `reminder.maxReminderChars`, the excerpt centers on the last completed and first unfinished items and includes the exact marker `[todo items outside this excerpt omitted; rebuild or clear the list instead of guessing their contents]`.
 
 ##### Reminder template
 
@@ -178,7 +180,7 @@ Current todo list:
 
 #### Token effect
 
-Zero tokens while `reminder.enabled` is `false` (default) or before a reminder is due. When enabled and due, each delivered reminder adds the fixed guidance plus a bounded excerpt of the current list centered on the first unfinished item to retained history until compaction shadows it; `reminder.intervalSteps` bounds frequency and `reminder.maxReminderChars` bounds each model-visible reminder.
+Zero tokens while `reminder.enabled` is `false` (default) or before a reminder is due. When enabled and due, each delivered reminder adds the fixed guidance plus a bounded excerpt of the current list centered on the first unfinished item to retained history until compaction shadows it. `reminder.intervalSteps` bounds periodic frequency, the turn-stopping check steers at most once per turn, and `reminder.maxReminderChars` bounds each model-visible reminder. The turn-stopping reminder adds one model step to that turn.
 
 #### KV Cache effect
 
@@ -193,7 +195,7 @@ These limits define when the tool or its optional reminder is a poor fit. They a
 - **Single-owner scope only** — the list belongs to the one calling agent session; subagent, shared, and swarm scopes are a deliberate cut, and a non-agent caller is rejected.
 - **The item shape is deliberately minimal** — `content` plus three-state `status`; whole-list replacement needs no stable id, priority, or active-form fields.
 - **Whole-list replacement is the only operation** — no partial updates, no read-back tool, and no per-item edits; the model must resend the entire list each call.
-- **Reminders are advisory and opt-in** — disabled by default (`reminder.enabled: false`); when enabled, reminders only suggest updates after an unfinished `todo/write` and `intervalSteps` assistant messages, never force first-list creation, block final answers, or certify completion, and may omit items outside the active excerpt boundary.
+- **Reminders are advisory and opt-in** — disabled by default (`reminder.enabled: false`); when enabled, periodic reminders follow an unfinished `todo/write` and `intervalSteps` assistant messages, and a turn about to stop after non-Todo tool work gets one steered reminder in the same turn. The plugin never forces first-list creation, edits the list itself, or certifies completion; the model can still ignore a reminder, and an excerpt can omit items outside the active boundary.
 
 <a id="dev-note"></a>
 ### Dev Note

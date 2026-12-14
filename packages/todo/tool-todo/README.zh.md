@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-tool-todo` 为 agent（智能体）提供一份可用于规划的结构化任务列表：把多步工作拆成具体任务、标记正在进行的工作、完成后逐项勾掉。列表跨轮次、跨重新打开的会话持续存在，agent 与 UI 始终看到最新计划。一个开关控制是否允许多个任务同时 `in_progress`，可选的 `reminder` 策略（默认关闭）则在列表未更新且经历指定条数 assistant 步骤后，注入围绕第一个未完成条目截取的有界列表片段。每次更新整体替换列表，只有拥有该列表的 agent 会话才能修改。
+`dsh-tool-todo` 为 agent（智能体）提供一份可用于规划的结构化任务列表：把多步工作拆成具体任务、标记正在进行的工作、完成后逐项勾掉。列表跨轮次、跨重新打开的会话持续存在，agent 与 UI 始终看到最新计划。一个开关控制是否允许多个任务同时 `in_progress`；可选的 `reminder` 策略（默认关闭）会在列表未更新且经历指定条数 assistant 步骤后注入围绕第一个未完成条目截取的有界列表片段，也会在非 Todo 工具执行过工作而本轮即将结束时 steer 一条对账提醒。每次更新整体替换列表，只有拥有该列表的 agent 会话才能修改。
 
 ## 目录
 
@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-当你希望 agent 在工作时维护一份可见的任务列表时使用本包：规划多步工作、展示当前进行中的任务、记录完成情况。挂载它并设置并行开关是唯一的必填配置步骤；当长时间运行的 agent 需要周期性校准提示时，可将 `reminder.enabled` 设为 `true`。
+当你希望 agent 在工作时维护一份可见的任务列表时使用本包：规划多步工作、展示当前进行中的任务、记录完成情况。挂载它并设置并行开关是唯一的必填配置步骤；需要周期性对账提醒以及过期清单即将随本轮结束时的提醒时，可将 `reminder.enabled` 设为 `true`。
 
 ### 何时选择
 
@@ -35,7 +35,7 @@ kind: "package-reference"
 
 `allowParallelInProgress` 是必填项、没有默认值：省略它的组合会在加载时失败，非布尔值也会被拒绝。可能并发运行工作的 agent（subagent、后台命令、工作流扇出）设为 `true`，需要单活跃项纪律的设为 `false`。
 
-`reminder` 为可选配置且默认关闭（`enabled: false`），因此 `dsh-base` 等组合在未显式启用前均保持关闭。当 `reminder.enabled` 为 `true` 时，`intervalSteps` 表示最新 Todo 写入或已交付提醒之后需要完成多少条 `assistant/message` 记录再注入提示（默认 `64`），`maxReminderChars` 按 JavaScript 字符串长度限制完整模型可见提醒（默认 `16384`）。Loader 会拒绝非整数或小于一的间隔，也会拒绝无法保留固定指引与截断提示的过小字符上限。
+`reminder` 为可选配置且默认关闭（`enabled: false`），因此自定义组合在显式启用前保持关闭。当 `reminder.enabled` 为 `true` 时，`intervalSteps` 表示最新 Todo 写入或已交付提醒之后需要完成多少条 `assistant/message` 记录再注入提示（默认 `64`），`maxReminderChars` 按 JavaScript 字符串长度限制完整模型可见提醒（默认 `16384`）。Loader 会拒绝非整数或小于一的间隔，也会拒绝无法保留固定指引与截断提示的过小字符上限。启用的策略还会在本轮即将结束、最新清单仍有未完成项且本轮上次写入后执行过非 Todo 工具时 steer 一条提醒。
 
 ```yaml
 - name: '@deepseek-ai/dsh-tool-todo'
@@ -50,7 +50,7 @@ kind: "package-reference"
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `allowParallelInProgress` | 必填 | 是否允许多个 todo 同时处于 `in_progress`；同时选择模型描述中的活跃状态条款 |
-| `reminder.enabled` | `false` | 是否在获准模型步骤中注入过时列表更新提醒 |
+| `reminder.enabled` | `false` | 是否在获准模型步骤中注入过时列表提醒，以及在非 Todo 工作后本轮结束前 steer 一条提醒 |
 | `reminder.intervalSteps` | `64` | Todo 写入或已交付提醒与下一次提醒之间的 assistant 消息数 |
 | `reminder.maxReminderChars` | `16384` | 一条完整模型可见提醒的字符上限 |
 
@@ -66,11 +66,13 @@ agent 每次更新都发送完整列表；新列表替换旧列表，因此没�
 
 ### 建议性提醒的触发与重置规则
 
-当 `reminder.enabled` 为 `true` 时，只有在最新 `todo/write` 至少包含一个 `pending` 或 `in_progress` 条目、其后至少存在 `reminder.intervalSteps` 条 `assistant/message` 记录、且当前 agent 的工具视图仍暴露 `todo_write` 时，提醒才会到期。插件会在下游 `agent/pre-step` listener 接受该步骤后评估这些条件；拒绝或取消不会加入任何内容。
+当 `reminder.enabled` 为 `true` 时，只有最新 `todo/write` 至少包含一个 `pending` 或 `in_progress` 条目、其后至少存在 `reminder.intervalSteps` 条 `assistant/message` 记录、且当前 agent 的工具视图仍暴露 `todo_write` 时，周期性提醒才会到期。插件会在下游 `agent/pre-step` listener 接受该步骤后评估这些条件；拒绝或取消不会加入任何内容。
 
-每次 `todo/write` 都会重置计数。只包含 `completed` 条目的替换列表或空替换列表也会停用提醒，直到后来写入未完成列表。已交付的提醒会再次重置计数，因此未变化的列表只有经过完整间隔后才能再次产生提醒。
+启用的策略还覆盖即将在 `agent/turn-stopping` 结束的一轮。如果最新清单尚未全部完成、本轮上次 `todo/write` 之后发生过非 Todo 的 `tool/call`，且该 agent 的工具视图仍暴露 `todo_write`，插件会向同一轮 steer 一条提醒。仅写入计划而没有后续工具工作、在工作之后重写清单、以及全部完成或已清空的清单都不会追加提醒。该结束前提醒每轮最多发送一次。
 
-会话日志是调度权威。启用提醒时，插件会在 `ctx.sessionProjections` 上注册一个仅限宿主的 `todoReminder` 单元，用来折叠 `todo/write`、自身 `todo-reminder` 快照消息和 `assistant/message` 记录，而不暴露 wire 视图。因此，重新打开的 Session、经过压缩的对话以及从检查点恢复的 Session 都能保留当前由写入方记录的列表与提醒节奏，不会形成第二份权威 Todo 副本，也不新增会话事件。面向客户端的 `todos` 投影会在下一次 `turn/start` 时清空，提醒刻意不读取该投影，因为写入方记录的未完成列表在后续轮次仍可能需要校准。
+每次 `todo/write` 都会重置 assistant 计数和工作标记，`turn/start` 会为新的一轮清除工作标记。只包含 `completed` 条目的替换列表或空替换列表也会停用提醒，直到后来写入未完成列表。已交付的提醒只重置 assistant 计数，因此未变化的列表要再次产生周期性提醒仍须经过完整间隔；同时，当轮的工作标记仍可让本轮在结束前得到一次对账提醒。
+
+会话日志是调度权威。启用提醒时，插件会在 `ctx.sessionProjections` 上注册一个仅限宿主的 `todoReminder` 单元，用来折叠 `todo/write`、自身 `todo-reminder` 快照消息、`assistant/message`、非 Todo 的 `tool/call` 与 `turn/start` 记录，而不暴露 wire 视图。因此，重新打开的 Session、经过压缩的对话以及从检查点恢复的 Session 都能保留由写入方记录的列表、提醒节奏和待对账状态，不会形成第二份权威 Todo 副本，也不新增会话事件。面向客户端的 `todos` 投影会在下一次 `turn/start` 时清空，提醒刻意不读取该投影，因为写入方记录的未完成列表在后续轮次仍可能需要校准。
 
 -----
 
@@ -96,7 +98,7 @@ agent 每次更新都发送完整列表；新列表替换旧列表，因此没�
 | 文件 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件入口：`Config` schema、工具注册、`todos` 投影单元、`MessageSourceMap` 扩充 |
-| [`src/reminder.ts`](src/reminder.ts) | 仅限宿主的 `todoReminder` 投影注册、pre-step 提醒触发与有界片段渲染 |
+| [`src/reminder.ts`](src/reminder.ts) | 仅限宿主的 `todoReminder` 投影注册、pre-step 与 turn-stopping 提醒触发以及有界片段渲染 |
 | [`src/types.ts`](src/types.ts) | `todos` 投影键声明及其载荷类型的唯一归属地 |
 | [`src/client.ts`](src/client.ts) | 客户端命名空间对类型出口的再导出 |
 
@@ -106,11 +108,11 @@ agent 每次更新都发送完整列表；新列表替换旧列表，因此没�
 
 ### 会话投影
 
-当组合挂载 `ctx.sessionProjections`（[`@deepseek-ai/dsh-session-projection`](../../session/session-projection/README.zh.md)）时，本包在注入的子插件中注册 `todos` 单元：投影即有效计划——最新的整份 `todo/write` 列表，首次写入前为 `null`，下一轮次开始时清空，而 `turn/end` 保留刚完成的清单。该键在此处合并进 `SessionProjectionMap`；载体通过历史尾页与 `session/projection` 推送帧提供该值。当 `reminder.enabled` 为 `true` 时，[src/reminder.ts](src/reminder.ts) 还会注册仅限宿主的 `todoReminder` 单元（无 wire 视图），用于追踪自上次写入或提醒以来的未完成 Todo 条目与 assistant 消息。
+当组合挂载 `ctx.sessionProjections`（[`@deepseek-ai/dsh-session-projection`](../../session/session-projection/README.zh.md)）时，本包在注入的子插件中注册 `todos` 单元：投影即有效计划——最新的整份 `todo/write` 列表，首次写入前为 `null`，下一轮次开始时清空，而 `turn/end` 保留刚完成的清单。该键在此处合并进 `SessionProjectionMap`；载体通过历史尾页与 `session/projection` 推送帧提供该值。当 `reminder.enabled` 为 `true` 时，[src/reminder.ts](src/reminder.ts) 还会注册仅限宿主的 `todoReminder` 单元（无 wire 视图），用于追踪自上次写入或提醒以来的未完成 Todo 条目、assistant 消息与非 Todo 工具工作。
 
 ### 调用机制
 
-每次调用都会先校验提交的列表是否符合 schema，拒绝不一致的输入，成功后把完整快照作为 `todo/write` 会话事件追加并返回新的计数；当前列表始终是日志中最近一次 `todo/write`（回放时后写覆盖先写）。启用提醒且需要截断时，`renderReminder` 会保留一个以已完成工作和首个未完成条目交界处为中心的连续片段，依次优先保留首个未完成条目、紧邻其前的已完成条目及后续工作，再用剩余字符容纳更早的已完成条目；提醒来源声明 `kind: 'todo-reminder'` 与 `form: 'snapshot'`，并在一个命名 section 中镜像模型可见文本。确切步骤见 [src/index.ts](src/index.ts) 与 [src/reminder.ts](src/reminder.ts)。
+每次调用都会先校验提交的列表是否符合 schema，拒绝不一致的输入，成功后把完整快照作为 `todo/write` 会话事件追加并返回新的计数；当前列表始终是日志中最近一次 `todo/write`（回放时后写覆盖先写）。启用提醒且需要截断时，`renderReminder` 会保留一个以已完成工作和首个未完成条目交界处为中心的连续片段，依次优先保留首个未完成条目、紧邻其前的已完成条目及后续工作，再用剩余字符容纳更早的已完成条目；提醒来源声明 `kind: 'todo-reminder'` 与 `form: 'snapshot'`，并在一个命名 section 中镜像模型可见文本。结束前提醒使用 `agent.steer()` 发送相同来源与文本，循环会把提醒作为已记录的 user 消息放入同一轮的下一步。确切步骤见 [src/index.ts](src/index.ts) 与 [src/reminder.ts](src/reminder.ts)。
 
 </details>
 
@@ -163,7 +165,7 @@ token 用量随模型每次提交的完整列表增长，这些调用参数会�
 
 #### 模型看到什么
 
-仅当 `reminder.enabled` 为 `true` 且间隔到期时，下一个获准请求会收到一条保留的用户角色消息。`<items>` 包含最新 Todo 列表中的完整条目行，每个条目保留原始编号并占一行 `[status]`，内容使用 JSON 引号。如果完整消息超过 `reminder.maxReminderChars`，片段会以最后一个已完成条目和首个未完成条目为中心，并包含精确标记 `[todo items outside this excerpt omitted; rebuild or clear the list instead of guessing their contents]`。
+仅当 `reminder.enabled` 为 `true`，周期性间隔到期或在非 Todo 工具工作后的结束前检查命中时，下一个获准请求会收到一条保留的用户角色消息。`<items>` 包含最新 Todo 列表中的完整条目行，每个条目保留原始编号并占一行 `[status]`，内容使用 JSON 引号。如果完整消息超过 `reminder.maxReminderChars`，片段会以最后一个已完成条目和首个未完成条目为中心，并包含精确标记 `[todo items outside this excerpt omitted; rebuild or clear the list instead of guessing their contents]`。
 
 ##### 提醒模板
 
@@ -178,7 +180,7 @@ Current todo list:
 
 #### Token 影响
 
-当 `reminder.enabled` 为 `false`（默认）或提醒未到期时为零 token。启用并到期时，每次已交付提醒都会把固定指引和围绕第一个未完成条目截取的有界列表片段加入保留历史，直到压缩遮蔽它；`reminder.intervalSteps` 限制频率，`reminder.maxReminderChars` 限制每条模型可见提醒。
+当 `reminder.enabled` 为 `false`（默认）或提醒未到期时为零 token。启用并到期时，每次已交付提醒都会把固定指引和围绕第一个未完成条目截取的有界片段加入保留历史，直到压缩遮蔽它。`reminder.intervalSteps` 限制周期性频率，结束前检查每轮最多 steer 一次，`reminder.maxReminderChars` 限制每条模型可见提醒。结束前提醒会让该轮增加一次模型步骤。
 
 #### KV Cache 影响
 
@@ -193,7 +195,7 @@ Current todo list:
 - **仅单一所有者作用域**——列表属于唯一调用 agent 会话；subagent、共享与 swarm 作用域是有意设置的限制，非 agent 调用方会被拒绝。
 - **条目形状刻意保持最小**——`content` 加三态 `status`；整表替换不需要稳定 id、优先级或 active-form 字段。
 - **整表替换是唯一操作**——没有部分更新、没有回读工具、没有逐项编辑；模型每次调用都必须重新发送完整列表。
-- **提醒仅提供建议且默认关闭**——默认 `reminder.enabled: false`；启用后，仅在写入未完成 `todo/write` 并经过 `intervalSteps` 条 assistant 消息后给出建议，不会主动触发首次建表、阻止最终回答，也不会据此判定任务已完成，并且可能省略活跃交界以外的条目。
+- **提醒仅提供建议且默认关闭**——默认 `reminder.enabled: false`；启用后，周期性提醒在写入未完成 `todo/write` 并经过 `intervalSteps` 条 assistant 消息后触发，而在非 Todo 工具工作后的本轮结束前会向同一轮 steer 一条提醒。插件不会强制首次建表、自行改写清单或认证任务完成；模型仍可能忽略提醒，截断片段也可能省略活跃交界以外的条目。
 
 <a id="dev-note"></a>
 ### 开发备注

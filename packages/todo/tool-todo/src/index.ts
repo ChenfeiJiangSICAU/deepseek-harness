@@ -42,7 +42,7 @@ const STATUSES = ['pending', 'in_progress', 'completed'] as const
 
 /** Advisory stale-list reminder configuration. */
 export interface ReminderConfig {
-  /** Whether to inject stale-list update reminders on accepted steps; defaults to false. */
+  /** Whether to inject stale-list reminders on accepted steps and steer one before a turn stops after non-Todo work; defaults to false. */
   enabled?: boolean
   /** Completed model steps (`assistant/message` events) between reminders; defaults to 64. */
   intervalSteps?: number
@@ -60,7 +60,7 @@ export interface Config {
    * rejected.
    */
   allowParallelInProgress: boolean
-  /** Optional stale-list update reminder policy; disabled by default until opted in. */
+  /** Optional stale-list reminder policy; disabled by default until opted in. */
   reminder?: ReminderConfig
 }
 

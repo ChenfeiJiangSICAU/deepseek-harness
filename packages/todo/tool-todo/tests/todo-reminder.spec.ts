@@ -1,5 +1,6 @@
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import AgentRegistry, { agentEvents } from '@deepseek-ai/dsh-agent'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
@@ -16,6 +17,7 @@ import type { CheckpointRows, DecodedSessionLog } from '@deepseek-ai/dsh-agent-l
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import { buildSessionHeader, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { Session as SessionInterface } from '@deepseek-ai/dsh-session'
 import { Session } from '@deepseek-ai/dsh-session-store'
@@ -225,6 +227,10 @@ describe('Todo update reminder scheduling', () => {
       ] }),
       toolCallResponse('probe-1', 'probe', {}),
       toolCallResponse('probe-2', 'probe', {}),
+      toolCallResponse('todo-done', 'todo_write', { todos: [
+        { content: 'Inspect "state"', status: 'completed' },
+        { content: 'Apply fix', status: 'completed' },
+      ] }),
       textResponse('done'),
     ])
     ctx.llm.registerAdapter(['mock'], adapter)
@@ -236,6 +242,8 @@ describe('Todo update reminder scheduling', () => {
     await waitForIdle(ctx, agent)
 
     const [event] = reminders(agent)
+    expect(adapter.requests).toHaveLength(5)
+    expect(reminders(agent)).toHaveLength(1)
     expect(event?.data.content).toEqual([{ type: 'text', text: REMINDER_TEXT }])
     expect(event?.data.source).toEqual({
       kind: 'todo-reminder',
@@ -255,6 +263,9 @@ describe('Todo update reminder scheduling', () => {
       ] }),
       toolCallResponse('probe-1', 'probe', {}),
       toolCallResponse('probe-2', 'probe', {}),
+      toolCallResponse('todo-done', 'todo_write', { todos: [
+        { content: 'Continue work', status: 'completed' },
+      ] }),
       textResponse('done'),
     ])
     ctx.llm.registerAdapter(['mock'], adapter)
@@ -265,6 +276,7 @@ describe('Todo update reminder scheduling', () => {
     }))
     await waitForIdle(ctx, agent)
 
+    expect(adapter.requests).toHaveLength(5)
     expect(reminders(agent)).toHaveLength(2)
     expect(adapter.requests.slice(0, 2).every(request =>
       !requestText(request).includes('An open task list has remained unchanged'))).toBe(true)
@@ -294,6 +306,125 @@ describe('Todo update reminder scheduling', () => {
     await waitForIdle(ctx, agent)
 
     expect(reminders(agent)).toEqual([])
+  })
+
+  it('steers one reconciliation reminder before stopping after work since the last write', async () => {
+    const ctx = await loopHarness({ enabled: true })
+    const adapter = new MockAdapter([
+      toolCallResponse('todo-open', 'todo_write', { todos: [
+        { content: 'Inspect "state"', status: 'completed' },
+        { content: 'Apply fix', status: 'in_progress' },
+      ] }),
+      toolCallResponse('probe-work', 'probe', {}),
+      textResponse('Done, but the list is still open.'),
+      toolCallResponse('todo-done', 'todo_write', { todos: [
+        { content: 'Inspect "state"', status: 'completed' },
+        { content: 'Apply fix', status: 'completed' },
+      ] }),
+      textResponse('Done.'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(SessionId('stop-reconciles'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Apply the fix and record it.' }],
+      source: { kind: 'user' },
+    }))
+    await waitForIdle(ctx, agent)
+
+    expect(adapter.requests).toHaveLength(5)
+    expect(requestText(adapter.requests[3] as GenerateOptions)).toContain(REMINDER_TEXT)
+    expect(reminders(agent)).toHaveLength(1)
+    expect(reminders(agent)[0]?.data.content).toEqual([{ type: 'text', text: REMINDER_TEXT }])
+    expect(agent.session.snapshotEvents().findLast(event => event.type === 'todo/write')?.data.todos).toEqual([
+      { content: 'Inspect "state"', status: 'completed' },
+      { content: 'Apply fix', status: 'completed' },
+    ])
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'turn/end')).toHaveLength(1)
+  })
+
+  it('does not steer when no non-Todo tool ran since the last write', async () => {
+    const ctx = await loopHarness({ enabled: true })
+    const adapter = new MockAdapter([
+      toolCallResponse('todo-plan', 'todo_write', { todos: [
+        { content: 'Wait for the user', status: 'pending' },
+      ] }),
+      textResponse('Plan recorded; I will wait for your input.'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(SessionId('fresh-plan'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Only plan the work for now.' }],
+      source: { kind: 'user' },
+    }))
+    await waitForIdle(ctx, agent)
+
+    expect(adapter.requests).toHaveLength(2)
+    expect(reminders(agent)).toEqual([])
+    expect(agent.session.snapshotEvents().findLast(event => event.type === 'todo/write')?.data.todos).toEqual([
+      { content: 'Wait for the user', status: 'pending' },
+    ])
+  })
+
+  it('steers at most once per turn even when the model ignores the reminder', async () => {
+    const ctx = await loopHarness({ enabled: true })
+    const adapter = new MockAdapter([
+      toolCallResponse('todo-open', 'todo_write', { todos: [
+        { content: 'Apply fix', status: 'in_progress' },
+      ] }),
+      toolCallResponse('probe-before-stop', 'probe', {}),
+      textResponse('Premature final answer.'),
+      toolCallResponse('probe-after-reminder', 'probe', {}),
+      textResponse('Still ignores the open list.'),
+      textResponse('No new tool work happened in this turn.'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(SessionId('stop-bounded'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Apply the fix.' }],
+      source: { kind: 'user' },
+    }))
+    await waitForIdle(ctx, agent)
+
+    expect(adapter.requests).toHaveLength(5)
+    expect(reminders(agent)).toHaveLength(1)
+    expect(agent.session.snapshotEvents().findLast(event => event.type === 'todo/write')?.data.todos).toEqual([
+      { content: 'Apply fix', status: 'in_progress' },
+    ])
+    expect(agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data.reason)
+      .toEqual({ kind: 'completed' })
+
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Continue.' }],
+      source: { kind: 'user' },
+    }))
+    await waitForIdle(ctx, agent)
+
+    expect(adapter.requests).toHaveLength(6)
+    expect(reminders(agent)).toHaveLength(1)
+  })
+
+  it('does not steer at turn-stopping when the signal is aborted or todo_write is restricted', async () => {
+    const ctx = await loopHarness({ enabled: true })
+    const agent = await ctx.agentLoop.create(SessionId('stop-inert'), { provider: 'mock', model: 'mock' })
+    const { session } = agent
+    session.append('todo/write', { todos: [{ content: 'Pending', status: 'pending' }] })
+    session.append('tool/call', {
+      turn: 1,
+      step: 1,
+      callId: brandString<ToolCallId>('probe-work'),
+      name: 'probe',
+      arguments: '{}',
+    })
+    let steered = 0
+    agent.steer = () => { steered += 1 }
+
+    const aborted = new AbortController()
+    aborted.abort()
+    await agentEvents(ctx, agent).serial('agent/turn-stopping', { turn: 1, signal: aborted.signal })
+    agent.ctx.tools.restrict({ deny: ['todo_write'] })
+    await agentEvents(ctx, agent).serial('agent/turn-stopping', { turn: 1, signal: new AbortController().signal })
+
+    expect(steered).toBe(0)
   })
 
   it('reconstructs the default 64-message cadence from the durable log', async () => {
